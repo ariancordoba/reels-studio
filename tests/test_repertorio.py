@@ -199,3 +199,32 @@ def test_decoded_frames_are_bounded_across_clips(tmp_path, monkeypatch):
         for i in range(20):
             proxy.frame(i / proxy.info.fps)
         assert len(proxies._frames) <= proxies.MAX_CACHED_FRAMES
+
+
+def test_speed_ramp_is_continuous_and_validated():
+    from engine.spec import Shot
+
+    sh = Shot(clip="a.mov", t0=2.0, t1=5.0, ramp=[[0, 1.0], [1.0, 0.4], [2.0, 0.4], [3.0, 1.5]])
+    ts = np.linspace(2.0, 5.0, 301)
+    src = np.array([sh.src_time(x) for x in ts])
+    vel = np.diff(src) / np.diff(ts)
+    assert src[0] == pytest.approx(0.0) and (vel > 0).all()
+    assert np.abs(np.diff(vel)).max() < 0.05, "sin saltos de velocidad"
+    assert vel[150] == pytest.approx(0.4, abs=0.02) and vel[-1] == pytest.approx(1.5, abs=0.02)
+    assert sh.src_out == pytest.approx(1.0 * 0.7 + 0.4 + 1.0 * 0.95)  # áreas de cada tramo
+    assert Shot(clip="a.mov", t0=0, t1=2, speed=0.5).src_out == pytest.approx(1.0)
+    with pytest.raises(ValidationError):
+        Shot(clip="a.mov", t0=0, t1=2, ramp=[[1.0, 1], [0.5, 1]])
+
+
+def test_color_looks_and_grain():
+    from engine import compose
+
+    img = np.dstack([np.linspace(0, 1, 200, dtype=np.float32).reshape(1, -1).repeat(50, 0)] * 3)
+    cine = compose.color_look(img, "cine")
+    assert cine[0, 5, 0] > cine[0, 5, 2], "sombras hacia el azul"
+    assert cine[0, -5, 2] > cine[0, -5, 0], "luces hacia el cálido"
+    assert compose.color_look(img, "mate").min() > 0.05
+    g1, g2 = compose.film_grain(img, 0.3, 1), compose.film_grain(img, 0.3, 2)
+    assert 0.003 < g1.std() < 0.03 and not np.allclose(g1, g2), "cambia en cada cuadro"
+    assert Spec.model_validate(base(style={"grade": "cine", "grain": 0.25})).style.grade == "cine"

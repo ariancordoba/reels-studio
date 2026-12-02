@@ -37,6 +37,7 @@ TextAnim = Literal["caida", "subida", "pop", "maquina", "fade", "deslizar", "zoo
                    "glitch", "desenfoque", "rotar"]
 TextOut = Literal["corte", "fade", "subir", "achicar", "desenfoque", "deslizar"]
 TextLook = Literal["normal", "caja", "contorno", "resaltado", "neon", "sombra"]
+Grade = Literal["natural", "cine", "calido", "frio", "mate"]
 Genre = Literal["house", "pop", "trap", "reggaeton", "lofi", "cinematico", "corporativo", "funk", "ambient"]
 SfxType = Literal["whoosh", "whoosh_corto", "swipe", "pop", "click", "tick", "glitch", "camara", "ding", "notificacion",
                   "impacto", "boom", "riser", "reversa", "caja_registradora", "burbuja"]
@@ -66,9 +67,17 @@ class Style(_M):
     contrast: float = Field(1.10, ge=0.5, le=2)
     saturation: float = Field(1.18, ge=0, le=2.5)
     vignette: float = Field(0.28, ge=0, le=1)
+    grade: Grade = "natural"             # look de color: cine (sombras frías, luces cálidas) | calido | frio | mate
+    grain: float = Field(0.0, ge=0, le=1)  # grano de película (0.15–0.35 se nota sin ensuciar)
 
 
 Transition = Literal["cut", "whip", "flash", "zoom_punch"]
+
+
+def _smooth_area(u: float) -> float:
+    """Integral de smoothstep entre 0 y u: la rampa acelera y frena sin saltos."""
+    u = min(max(u, 0.0), 1.0)
+    return u ** 3 - u ** 4 / 2
 
 
 class Shot(_M):
@@ -81,6 +90,8 @@ class Shot(_M):
     center: tuple[tuple[float, float], tuple[float, float]] = ((540, 960), (540, 960))
     transition_in: Transition = "cut"
     handheld: float | None = None  # sobreescribe camera.handheld en este plano
+    # rampa de velocidad: [[segundo dentro del plano, velocidad], ...]; entre puntos pasa suave. Pisa `speed`.
+    ramp: list[tuple[float, float]] | None = None
 
     @model_validator(mode="after")
     def _t(self):
@@ -88,11 +99,33 @@ class Shot(_M):
             raise ValueError(f"plano {self.clip}: t1 ({self.t1}) tiene que ser mayor que t0 ({self.t0})")
         if min(self.zoom) < 1.0:
             raise ValueError(f"plano {self.clip} en {self.t0}s: zoom menor a 1 deja bordes vacíos (mínimo 1.0)")
+        if self.ramp is not None:
+            ts = [a for a, _ in self.ramp]
+            if not ts or ts != sorted(ts) or len(set(ts)) != len(ts) or ts[0] < 0:
+                raise ValueError(f"plano {self.clip} en {self.t0}s: la rampa va con puntos en orden creciente desde 0")
+            if any(not 0.05 < v <= 4 for _, v in self.ramp):
+                raise ValueError(f"plano {self.clip} en {self.t0}s: velocidades de la rampa entre 0.05 y 4")
         return self
+
+    def src_time(self, t: float) -> float:
+        """Segundo del crudo que se ve en el segundo `t` del video."""
+        tau = t - self.t0
+        if not self.ramp:
+            return self.src_in + tau * self.speed
+        acc, prev_t, prev_v = 0.0, 0.0, self.ramp[0][1]
+        for kt, kv in self.ramp:
+            d = kt - prev_t
+            if tau <= kt:
+                if d <= 0:
+                    return self.src_in + acc + (tau - prev_t) * prev_v
+                return self.src_in + acc + (tau - prev_t) * prev_v + (kv - prev_v) * d * _smooth_area((tau - prev_t) / d)
+            acc += d * prev_v + (kv - prev_v) * d * 0.5
+            prev_t, prev_v = kt, kv
+        return self.src_in + acc + (tau - prev_t) * prev_v
 
     @property
     def src_out(self) -> float:
-        return self.src_in + (self.t1 - self.t0) * self.speed
+        return self.src_time(self.t1)
 
 
 class Shake(_M):
@@ -170,6 +203,7 @@ class MusicFile(_M):
     path: str
     offset: float = 0.0
     license: str = Field(min_length=2, description="origen/licencia de la pista")
+    bpm: float | None = Field(None, gt=40, lt=220)  # tempo del tema: los cortes y el golpe de cámara van a su ritmo
     fade: float = 0.45
     target_lufs: float = -12
 
@@ -238,7 +272,7 @@ class Spec(_M):
         if isinstance(self.music, MusicSynth):
             from .music import GENRES  # import diferido: music importa spec
             return self.music.bpm or GENRES[self.music.genre]["bpm"]
-        return 120.0
+        return getattr(self.music, "bpm", None) or 120.0
 
     def shot_at(self, t: float) -> Shot:
         for s in self.shots:

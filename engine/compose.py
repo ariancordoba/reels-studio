@@ -29,6 +29,34 @@ def canvas_size(spec: Spec, scale: float) -> tuple[int, int]:
     return even(spec.format.w), even(spec.format.h)
 
 
+# looks de color (BGR, 0..1): corren sombras y luces por separado, como un etalonaje
+GRADES = {
+    "cine": ((0.055, 0.018, -0.035), (-0.045, 0.0, 0.05)),  # sombras verde-azuladas, luces cálidas
+    "calido": ((-0.01, 0.0, 0.02), (-0.04, 0.0, 0.035)),
+    "frio": ((0.03, 0.01, -0.015), (0.035, 0.0, -0.03)),
+}
+
+
+def color_look(img: np.ndarray, grade: str) -> np.ndarray:
+    if grade == "natural":
+        return img
+    if grade == "mate":  # negros levantados y luces suaves
+        return img * np.float32(0.9) + np.float32(0.055)
+    shadows, highlights = GRADES[grade]
+    lum = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)[..., None]
+    out = img + (1 - lum) ** 2 * np.float32(shadows) + lum ** 2 * np.float32(highlights)
+    return np.clip(out, 0, 1)
+
+
+def film_grain(img: np.ndarray, amount: float, seed: int) -> np.ndarray:
+    """Grano de luminancia, distinto en cada cuadro, más fuerte en los medios tonos."""
+    h, w = img.shape[:2]
+    n = np.random.default_rng(seed).standard_normal((h // 2 + 1, w // 2 + 1), dtype=np.float32)
+    n = cv2.resize(n, (w, h), interpolation=cv2.INTER_CUBIC)[..., None]
+    lum = cv2.cvtColor(np.clip(img, 0, 1).astype(np.float32), cv2.COLOR_BGR2GRAY)[..., None]
+    return n * np.float32(0.07 * amount) * (0.35 + 2.6 * lum * (1 - lum))
+
+
 class Composer:
     def __init__(self, spec: Spec, clips: dict[str, Path], scale: float = 1.0, overlay_dir: Path | None = None):
         self.spec, self.scale = spec, scale
@@ -54,7 +82,7 @@ class Composer:
         bot = st.bottom_gradient * np.clip((yy - ch * 1550 / 1920) / (ch * 370 / 1920), 0, 1) ** 1.3
         self.gain = (vig * (1 - top) * (1 - st.darken) * (1 - bot))[..., None].astype(np.float32)
 
-    def grade(self, img):
+    def grade(self, img, t: float = 0.0):
         st = self.spec.style
         if st.contrast != 1:
             img = np.clip((img - 0.5) * st.contrast + 0.5, 0, 1)
@@ -62,7 +90,10 @@ class Composer:
             hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
             hsv[..., 1] = np.clip(hsv[..., 1] * st.saturation, 0, 1)
             img = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
-        return img * self.gain
+        img = color_look(img, st.grade) * self.gain
+        if st.grain > 0:
+            img = img + film_grain(img, st.grain, round(t * self.spec.format.fps))
+        return img
 
     # ── cámara: el operador
     def camera(self, t):
@@ -91,7 +122,7 @@ class Composer:
 
     def plate(self, t):
         shot = self.spec.shot_at(t)
-        img = self.proxies[shot.clip].frame(shot.src_in + (t - shot.t0) * shot.speed)
+        img = self.proxies[shot.clip].frame(shot.src_time(t))
         z, cx, cy, dx, dy, rot = self.camera(t)
         s = self.scale
         M = cv2.getRotationMatrix2D((cx * s, cy * s), rot, z)
@@ -130,7 +161,7 @@ class Composer:
             img = acc / WHIP_SUBSAMPLES
         else:
             img = self.plate(t)
-        img = self.grade(img)
+        img = self.grade(img, t)
         for ft, dur, strength in self.flashes:
             if ft <= t < ft + dur:
                 fl = strength * (1 - (t - ft) / dur)

@@ -99,7 +99,9 @@ Lienzo 1080×1920 (vertical). Tiempos en segundos. Coordenadas en px del lienzo 
     "look": "normal",             // estilo visual por defecto de los textos
     "darken": 0.32,               // oscurecido general (0.25–0.45). Más alto = el texto se lee mejor
     "top_gradient": 0.20, "bottom_gradient": 0.35,
-    "contrast": 1.10, "saturation": 1.18, "vignette": 0.28
+    "contrast": 1.10, "saturation": 1.18, "vignette": 0.28,
+    "grade": "natural",           // look de color: natural | cine (sombras frías + luces cálidas) | calido | frio | mate
+    "grain": 0.0                  // grano de película 0–1 (0.15–0.35 da textura sin ensuciar)
   },
   "shots": [   // planos: cubren [0, duration) SIN huecos ni superposición, ordenados
     { "clip": "IMG_9001.MOV",     // nombre del archivo en entrada/crudos/
@@ -109,7 +111,8 @@ Lienzo 1080×1920 (vertical). Tiempos en segundos. Coordenadas en px del lienzo 
       "zoom": [1.00, 1.10],       // zoom al empezar y al terminar el plano (≥ 1.0)
       "center": [[540, 980], [540, 900]],  // punto del crudo que queda en el centro, al empezar y al terminar
       "transition_in": "cut",     // cut | whip (látigo con blur) | flash | zoom_punch
-      "handheld": 5 }             // opcional: flote de cámara de este plano (px)
+      "handheld": 5,              // opcional: flote de cámara de este plano (px)
+      "ramp": [[0, 1.0], [0.6, 0.35], [1.6, 0.35], [2.0, 1.2]] }  // opcional: rampa [segundo del plano, velocidad]; pisa speed
   ],
   "camera": { "beat_punch": 0.018, "entry_punch": 0.10, "handheld": 5,
               "shakes": [{ "t": 7.0, "amp": 26 }] },     // sacudones (en el drop, en un impacto)
@@ -137,7 +140,7 @@ Lienzo 1080×1920 (vertical). Tiempos en segundos. Coordenadas en px del lienzo 
   "logo": { "file": "logo.png", "pos": "arriba", "width": 150 },  // opcional, fijo todo el video (pos: arriba | arriba_izquierda | arriba_derecha | abajo)
   "sfx": [ { "t": 7.0, "type": "impacto" }, { "t": 9.1, "type": "caja_registradora", "gain": 0.8 } ],
   "auto_sfx": true   // whoosh en cortes con látigo, teclas en "maquina", glitch, pops… (false = sólo los de "sfx")
-  // o { "mode": "file", "path": "<path tal cual de musica_disponible.json>", "offset": 3.2, "license": "<licencia de ahí>" }
+  // o { "mode": "file", "path": "<path tal cual de musica_disponible.json>", "offset": 3.2, "license": "<licencia de ahí>", "bpm": 122 }  (bpm si se conoce)
   // o { "mode": "none" }
 }
 ```
@@ -154,7 +157,10 @@ Lienzo 1080×1920 (vertical). Tiempos en segundos. Coordenadas en px del lienzo 
 - `delay` escalonado 0.1–0.35 s entre líneas. Con `maquina` dale más tiempo (≈ 0.045 s por letra).
 - **Cortes sobre la grilla de beats** (60/bpm s; a 120 BPM cada 0.5 s). `reels check` avisa si no.
   Los cortes de la escena de texto y del plano conviene que coincidan.
-- `src_in + (t1 - t0) * speed` no puede pasar la duración del crudo.
+- `src_in + (t1 - t0) * speed` no puede pasar la duración del crudo (con `ramp`, lo que recorre la rampa).
+- **Rampas de velocidad** (`ramp`): el recurso más "pro" en deporte. Normal, lento justo antes de la jugada
+  clave (remate, atajada, gambeta), sostener lo lento y volver rápido cuando se resuelve. Usalas en 2–3 planos,
+  no en todos, con crudos a 60 fps, y que el punto más lento caiga en un beat.
 - **Fotos** (`.jpg`, `.png`, `.heic`…): son planos como cualquier otro (`clip` = nombre del archivo, `src_in` 0,
   `speed` 1). Una foto no se mueve sola: dale **siempre** movimiento de cámara — zoom de 1.0 a ~1.12 (o al revés) y,
   si querés, `center` que se desplace dentro del margen del zoom. Mejor planos de 1–2.5 s y alternar con video si hay.
